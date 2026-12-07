@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select
 
-from app.api.routers import auth, hosts, host_groups, log_sources, ops, parsing_rules, reports, tasks
+from app.api.routers import auth, hosts, host_groups, log_sources, ops, parsing_rules, reports, settings as settings_router, tasks
 from app.core.config import settings
 from app.core.crypto import init_cipher
 from app.core.security import hash_password
@@ -89,6 +89,7 @@ def create_app() -> FastAPI:
     application.include_router(log_sources.router, prefix=prefix)
     application.include_router(tasks.router, prefix=prefix)
     application.include_router(reports.router, prefix=prefix)
+    application.include_router(settings_router.router, prefix=prefix)
     application.include_router(ops.schedules_router, prefix=prefix)
     application.include_router(ops.channels_router, prefix=prefix)
     application.include_router(ops.audit_router, prefix=prefix)

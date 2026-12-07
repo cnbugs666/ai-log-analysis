@@ -9,6 +9,7 @@ import {
   reportApi,
   ruleApi,
   scheduleApi,
+  settingsApi,
   taskApi,
 } from './endpoints';
 import type {
@@ -16,6 +17,7 @@ import type {
   HostCreate,
   HostGroupCreate,
   HostUpdate,
+  LlmSettingsUpdate,
   LogSourceCreate,
   LogSourceUpdate,
   NotificationChannelCreate,
@@ -36,6 +38,7 @@ export const queryKeys = {
   logEntries: (id: number, keyword: string, level: string) =>
     ['log-entries', id, keyword, level] as QueryKey,
   auditLogs: (limit: number) => ['audit-logs', limit] as QueryKey,
+  llmSettings: ['llm-settings'] as QueryKey,
   task: (id: number) => ['task', id] as QueryKey,
 };
 
@@ -69,6 +72,20 @@ export function useReports(groupId?: number) {
 
 export function useAuditLogs(limit: number) {
   return useQuery({ queryKey: queryKeys.auditLogs(limit), queryFn: () => auditApi.list(limit) });
+}
+
+export function useLlmSettings() {
+  return useQuery({ queryKey: queryKeys.llmSettings, queryFn: () => settingsApi.getLlm() });
+}
+
+export function useLlmSettingsMutations() {
+  const refresh = useRefresh([queryKeys.llmSettings]);
+  const update = useMutation({
+    mutationFn: (payload: LlmSettingsUpdate) => settingsApi.updateLlm(payload),
+    onSuccess: refresh,
+  });
+  const test = useMutation({ mutationFn: () => settingsApi.testLlm() });
+  return { update, test };
 }
 
 export function useTask(taskId?: number, refetchInterval: number | false = false) {

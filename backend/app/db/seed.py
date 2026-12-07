@@ -11,10 +11,14 @@ BUILTIN_RULES: list[dict[str, str]] = [
         "code": "syslog",
         "name": "Syslog 标准格式",
         "kind": RuleKind.SINGLE.value,
-        "pattern": r"^(?P<timestamp>[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2})\s+"
+        "pattern": r"^(?P<timestamp>(?:[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}|"
+        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?))\s+"
         r"(?:(?P<hostname>\S+)\s+)?(?P<source>[\w\-\./]+)(?:\[(?P<pid>\d+)\])?:\s+"
         r"(?P<message>.*)$",
         "timestamp_format": "%b %d %H:%M:%S",
+        # Timestamp accepts classic syslog ("Dec  7 10:00:01") or ISO8601
+        # ("2026-10-26T20:30:01.666738+08:00"). timestamp_format stays classic;
+        # parse_timestamp falls back to fromisoformat for ISO values.
         # Syslog carries no level token: parser infers severity from message
         # keywords (error/failed -> ERROR, warning -> WARN, ...), else INFO.
         "level_mapping": "{}",

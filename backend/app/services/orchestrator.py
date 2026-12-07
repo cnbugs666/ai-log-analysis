@@ -25,6 +25,7 @@ from app.models.tasks import AbnormalPattern, AnalysisReport, CollectionTask, Lo
 from app.schemas.tasks import TaskProgressItem
 from app.services.ai import AiAnalysisService, PatternBrief
 from app.services.cluster import ClusterInput, LogCluster, PatternResult, detect_burst
+from app.services.llm_settings import load_llm_config
 from app.services.parser import LogParser, RuleSpec
 from app.services.ssh_collector import HostTarget, collect_host_logs
 
@@ -271,11 +272,12 @@ class Orchestrator:
                 await session.commit()
                 return True
             terms = await self._build_terms(session, group_id)
-            service = AiAnalysisService()
+            llm_config = await load_llm_config(session)
+            service = AiAnalysisService(config=llm_config)
             try:
                 result = await asyncio.wait_for(
                     service.analyze(briefs, group_name=group_name, path=path, desensitize_terms=terms),
-                    timeout=float(settings.llm_timeout_seconds),
+                    timeout=float(llm_config.timeout_seconds),
                 )
             except (asyncio.TimeoutError, Exception):  # noqa: BLE001
                 logger.exception("任务 %s 的 AI 分析失败", task_id)

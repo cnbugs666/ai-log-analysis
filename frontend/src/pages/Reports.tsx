@@ -234,7 +234,9 @@ function ReportDetail({ reportId }: { reportId: number }) {
     },
     { title: '级别', key: 'level', width: 90, render: (_, record) => <LevelTag level={record.level} /> },
     { title: '来源', dataIndex: 'source' },
-    { title: '消息', dataIndex: 'message', ellipsis: true },
+    { title: '消息', dataIndex: 'message', render: (value: string) => (
+      <span style={{ whiteSpace: 'normal', wordBreak: 'break-all' }}>{value}</span>
+    ) },
     {
       title: '解析',
       dataIndex: 'is_parsed',

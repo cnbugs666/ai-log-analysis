@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from app.core.config import settings
+
+if TYPE_CHECKING:
+    from app.services.llm_settings import LlmConfig
 
 IP_PATTERN = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 DOMAIN_PATTERN = re.compile(r"\b(?:[a-zA-Z0-9-]+\.)+[a-zA-Zodiac]{2,}\b")
@@ -79,24 +82,32 @@ def build_prompt(patterns: list[PatternBrief], group_name: str = "", path: str =
 
 
 class AiAnalysisService:
-    def __init__(self, client: AiClient | None = None) -> None:
+    def __init__(self, client: AiClient | None = None, config: LlmConfig | None = None) -> None:
         self._client = client
+        self._config = config
 
     def _get_client(self) -> AiClient:
         if self._client is not None:
             return self._client
         from openai import AsyncOpenAI
 
+        config = self._config
+        api_key = config.api_key if config is not None else settings.llm_api_key
+        base_url = config.base_url if config is not None else settings.llm_base_url
+        model = config.model if config is not None else settings.llm_model
+        timeout = config.timeout_seconds if config is not None else settings.llm_timeout_seconds
+        if not api_key:
+            raise AiAnalysisError("未配置大模型 API Key，请在 AI 设置中配置")
         openai_client = AsyncOpenAI(
-            api_key=settings.llm_api_key,
-            base_url=settings.llm_base_url,
-            timeout=float(settings.llm_timeout_seconds),
+            api_key=api_key,
+            base_url=base_url,
+            timeout=float(timeout),
         )
 
         class OpenAIClientAdapter:
             async def complete(self, system: str, user: str) -> str:
                 response = await openai_client.chat.completions.create(
-                    model=settings.llm_model,
+                    model=model,
                     messages=[
                         {"role": "system", "content": system},
                         {"role": "user", "content": user},
@@ -131,9 +142,11 @@ class AiAnalysisService:
                 )
             )
         user_prompt = build_prompt(safe_patterns, group_name=desensitize(group_name, terms), path=path)
-        client = self._get_client()
         try:
+            client = self._get_client()
             raw = await client.complete(SYSTEM_PROMPT, user_prompt)
+        except AiAnalysisError:
+            raise
         except Exception as exc:  # noqa: BLE001
             raise AiAnalysisError(f"大模型调用失败: {exc}") from exc
         return self._parse(raw)

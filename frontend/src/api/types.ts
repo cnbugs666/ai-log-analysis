@@ -170,6 +170,27 @@ export interface LogEntry {
   is_parsed: boolean;
 }
 
+export interface LlmSettings {
+  base_url: string;
+  model: string;
+  timeout_seconds: number;
+  api_key_configured: boolean;
+  api_key_preview: string;
+  configured_in: string;
+}
+
+export interface LlmSettingsUpdate {
+  base_url: string;
+  model: string;
+  timeout_seconds: number;
+  api_key?: string;
+}
+
+export interface LlmTestResult {
+  ok: boolean;
+  message: string;
+}
+
 export interface Schedule {
   id: number;
   source_id: number;

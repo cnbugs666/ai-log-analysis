@@ -10,6 +10,7 @@ import LogSources from './pages/LogSources';
 import Login from './pages/Login';
 import Reports from './pages/Reports';
 import Schedules from './pages/Schedules';
+import Settings from './pages/Settings';
 
 const NAV_ITEMS = [
   { key: '/reports', label: '分析报告' },
@@ -19,6 +20,7 @@ const NAV_ITEMS = [
   { key: '/schedules', label: '定时巡检' },
   { key: '/channels', label: '通知渠道' },
   { key: '/audit-logs', label: '审计日志' },
+  { key: '/settings', label: 'AI 设置' },
 ];
 
 function MainLayout() {
@@ -46,8 +48,10 @@ function MainLayout() {
             alignItems: 'center',
             justifyContent: 'center',
             fontWeight: 600,
+            gap: 8,
           }}
         >
+          <img src="/logo.png" alt="logo" style={{ width: 32, height: 32 }} />
           AI 日志分析
         </div>
         <Menu
@@ -103,6 +107,7 @@ export default function App() {
         <Route path="/schedules" element={<Schedules />} />
         <Route path="/channels" element={<Channels />} />
         <Route path="/audit-logs" element={<AuditLogs />} />
+        <Route path="/settings" element={<Settings />} />
       </Route>
     </Routes>
   );

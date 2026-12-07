@@ -9,6 +9,9 @@ import type {
   HostGroupCreate,
   HostGroupUpdate,
   HostUpdate,
+  LlmSettings,
+  LlmSettingsUpdate,
+  LlmTestResult,
   LogEntry,
   LogSource,
   LogSourceCreate,
@@ -98,4 +101,10 @@ export const channelApi = {
 
 export const auditApi = {
   list: (limit: number) => api.get<AuditLog[]>('/audit-logs', { limit }),
+};
+
+export const settingsApi = {
+  getLlm: () => api.get<LlmSettings>('/settings/llm'),
+  updateLlm: (payload: LlmSettingsUpdate) => api.put<LlmSettings>('/settings/llm', payload),
+  testLlm: () => api.post<LlmTestResult>('/settings/llm/test', {}),
 };

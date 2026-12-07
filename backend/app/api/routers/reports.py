@@ -21,6 +21,7 @@ from app.schemas.reports import (
     ReportRead,
 )
 from app.services.ai import AiAnalysisService, PatternBrief
+from app.services.llm_settings import load_llm_config
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -180,7 +181,7 @@ async def rerun_ai_analysis(
         )
         for p in patterns
     ]
-    service = AiAnalysisService()
+    service = AiAnalysisService(config=await load_llm_config(session))
     try:
         result = await service.analyze(briefs)
     except Exception:  # noqa: BLE001

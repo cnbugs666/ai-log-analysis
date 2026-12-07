@@ -109,6 +109,7 @@ async function readErrorMessage(response: Response): Promise<string> {
 export const api = {
   get: <T>(path: string, params?: RequestOptions['params']) => request<T>(path, { params }),
   post: <T>(path: string, body?: unknown) => request<T>(path, { method: 'POST', body }),
+  put: <T>(path: string, body?: unknown) => request<T>(path, { method: 'PUT', body }),
   patch: <T>(path: string, body?: unknown) => request<T>(path, { method: 'PATCH', body }),
   del: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
   getBlob: (path: string, params?: RequestOptions['params']) =>
