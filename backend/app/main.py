@@ -27,10 +27,21 @@ _scheduler: InspectionScheduler | None = None
 async def bootstrap_admin() -> None:
     session_factory = get_session_factory()
     async with session_factory() as session:
-        existing = await session.scalar(select(User).limit(1))
+        existing = await session.scalar(
+            select(User).where(User.username == settings.admin_username)
+        )
         if existing is None:
             session.add(User(username=settings.admin_username, password_hash=hash_password(settings.admin_password)))
             await session.commit()
+            logger.info("已创建初始管理员账号: %s", settings.admin_username)
+        else:
+            # 管理员密码只在首次创建时按 ADMIN_PASSWORD 设置，之后改 .env
+            # 不会改动已有密码（否则每次重启都会悄悄改回 .env 的值）。
+            # 要改密码：先在库里删除该管理员行，再重启 backend 重建。
+            logger.info(
+                "管理员账号 %s 已存在，密码不随 ADMIN_PASSWORD 变更",
+                settings.admin_username,
+            )
 
 
 async def start_background() -> None:

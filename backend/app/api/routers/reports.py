@@ -42,9 +42,11 @@ async def list_reports(
         stmt = stmt.where(LogSource.group_id == group_id)
     rows = await session.execute(stmt)
     counts = dict(
-        await session.execute(
-            select(AbnormalPattern.task_id, func.count(AbnormalPattern.id)).group_by(AbnormalPattern.task_id)
-        )
+        (
+            await session.execute(
+                select(AbnormalPattern.task_id, func.count(AbnormalPattern.id)).group_by(AbnormalPattern.task_id)
+            )
+        ).all()
     )
     items: list[ReportListItem] = []
     for report, task_status, group_name, source_name in rows:
