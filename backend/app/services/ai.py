@@ -1,0 +1,167 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from app.core.config import settings
+
+IP_PATTERN = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
+DOMAIN_PATTERN = re.compile(r"\b(?:[a-zA-Z0-9-]+\.)+[a-zA-Zodiac]{2,}\b")
+
+SYSTEM_PROMPT = (
+    "你是资深 SRE 专家。基于给定的异常日志模式，输出 JSON，字段包含 "
+    "root_cause（根因推断字符串）、confidence（0 到 1 的置信度数字）、"
+    "suggestions（处置建议字符串数组）。只输出 JSON，不要输出其他内容。"
+)
+
+
+@dataclass
+class PatternBrief:
+    template: str
+    level: str
+    count: int
+    host_count: int
+    first_seen: str = ""
+    last_seen: str = ""
+    is_burst: bool = False
+    samples: list[str] = field(default_factory=list)
+
+
+@dataclass
+class AiResult:
+    root_cause: str = ""
+    confidence: float = 0.0
+    suggestions: list[str] = field(default_factory=list)
+    raw_response: str = ""
+
+
+class AiClient(Protocol):
+    async def complete(self, system: str, user: str) -> str: ...
+
+
+def build_desensitizer(terms: dict[str, str]) -> dict[str, str]:
+    return {term: replacement for term, replacement in terms.items() if term}
+
+
+def desensitize(text: str, terms: dict[str, str]) -> str:
+    result = text
+    for term, replacement in sorted(terms.items(), key=lambda kv: len(kv[0]), reverse=True):
+        result = result.replace(term, replacement)
+    if terms:
+        return result
+    counter = 0
+
+    def replace_ip(match: re.Match[str]) -> str:
+        nonlocal counter
+        counter += 1
+        return f"HOST_{counter}"
+
+    result = IP_PATTERN.sub(replace_ip, result)
+    return DOMAIN_PATTERN.sub("DOMAIN", result)
+
+
+def build_prompt(patterns: list[PatternBrief], group_name: str = "", path: str = "") -> str:
+    lines = [
+        f"主机组: {group_name or 'unknown'}",
+        f"日志路径: {path or 'unknown'}",
+        "异常模式按出现次数降序排列：",
+    ]
+    for index, pattern in enumerate(patterns, start=1):
+        lines.append(
+            f"{index}. [{pattern.level}] 次数={pattern.count} 主机数={pattern.host_count} "
+            f"突增={pattern.is_burst} 模板={pattern.template}"
+        )
+        for sample in pattern.samples[:2]:
+            lines.append(f"   样本: {sample[:500]}")
+    lines.append("请给出根因推断、置信度与处置建议。")
+    return "\n".join(lines)
+
+
+class AiAnalysisService:
+    def __init__(self, client: AiClient | None = None) -> None:
+        self._client = client
+
+    def _get_client(self) -> AiClient:
+        if self._client is not None:
+            return self._client
+        from openai import AsyncOpenAI
+
+        openai_client = AsyncOpenAI(
+            api_key=settings.llm_api_key,
+            base_url=settings.llm_base_url,
+            timeout=float(settings.llm_timeout_seconds),
+        )
+
+        class OpenAIClientAdapter:
+            async def complete(self, system: str, user: str) -> str:
+                response = await openai_client.chat.completions.create(
+                    model=settings.llm_model,
+                    messages=[
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": user},
+                    ],
+                    response_format={"type": "json_object"},
+                )
+                return response.choices[0].message.content or ""
+
+        self._client = OpenAIClientAdapter()
+        return self._client
+
+    async def analyze(
+        self,
+        patterns: list[PatternBrief],
+        group_name: str = "",
+        path: str = "",
+        desensitize_terms: dict[str, str] | None = None,
+    ) -> AiResult:
+        terms = build_desensitizer(desensitize_terms or {})
+        safe_patterns: list[PatternBrief] = []
+        for pattern in patterns:
+            safe_patterns.append(
+                PatternBrief(
+                    template=desensitize(pattern.template, terms),
+                    level=pattern.level,
+                    count=pattern.count,
+                    host_count=pattern.host_count,
+                    first_seen=pattern.first_seen,
+                    last_seen=pattern.last_seen,
+                    is_burst=pattern.is_burst,
+                    samples=[desensitize(sample, terms) for sample in pattern.samples],
+                )
+            )
+        user_prompt = build_prompt(safe_patterns, group_name=desensitize(group_name, terms), path=path)
+        client = self._get_client()
+        try:
+            raw = await client.complete(SYSTEM_PROMPT, user_prompt)
+        except Exception as exc:  # noqa: BLE001
+            raise AiAnalysisError(f"大模型调用失败: {exc}") from exc
+        return self._parse(raw)
+
+    @staticmethod
+    def _parse(raw: str) -> AiResult:
+        import json
+
+        result = AiResult(raw_response=raw)
+        match = re.search(r"\{.*\}", raw, re.DOTALL)
+        if match is None:
+            return result
+        try:
+            payload: dict[str, Any] = json.loads(match.group(0))
+        except (TypeError, ValueError):
+            return result
+        result.root_cause = str(payload.get("root_cause", ""))[:4000]
+        try:
+            result.confidence = max(0.0, min(1.0, float(payload.get("confidence", 0.0))))
+        except (TypeError, ValueError):
+            result.confidence = 0.0
+        suggestions = payload.get("suggestions")
+        if isinstance(suggestions, list):
+            result.suggestions = [str(item)[:1000] for item in suggestions[:20]]
+        elif isinstance(suggestions, str):
+            result.suggestions = [suggestions[:1000]]
+        return result
+
+
+class AiAnalysisError(Exception):
+    pass

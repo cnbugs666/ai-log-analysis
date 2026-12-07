@@ -1,0 +1,198 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+from app.models.enums import LogLevel, RuleKind
+
+DEFAULT_LEVEL = LogLevel.INFO.value
+
+LEVEL_ALIASES = {
+    "TRACE": LogLevel.DEBUG.value,
+    "FINE": LogLevel.DEBUG.value,
+    "FINEST": LogLevel.DEBUG.value,
+    "DEBUG": LogLevel.DEBUG.value,
+    "INFO": LogLevel.INFO.value,
+    "INFORMATION": LogLevel.INFO.value,
+    "NOTICE": LogLevel.INFO.value,
+    "CONFIG": LogLevel.INFO.value,
+    "WARN": LogLevel.WARN.value,
+    "WARNING": LogLevel.WARN.value,
+    "ERR": LogLevel.ERROR.value,
+    "ERROR": LogLevel.ERROR.value,
+    "SEVERE": LogLevel.ERROR.value,
+    "CRIT": LogLevel.FATAL.value,
+    "CRITICAL": LogLevel.FATAL.value,
+    "FATAL": LogLevel.FATAL.value,
+    "ALERT": LogLevel.FATAL.value,
+    "EMERG": LogLevel.FATAL.value,
+    "PANIC": LogLevel.FATAL.value,
+}
+
+
+ONE_DAY = timedelta(days=1)
+
+
+@dataclass
+class RuleSpec:
+    code: str = "custom"
+    kind: str = RuleKind.SINGLE.value
+    pattern: str = ""
+    timestamp_format: str = ""
+    level_mapping: dict[str, str] = field(default_factory=dict)
+    continuation_pattern: str = ""
+
+
+@dataclass
+class ParsedEntry:
+    ts: datetime | None = None
+    level: str = DEFAULT_LEVEL
+    source: str = ""
+    message: str = ""
+    raw_text: str = ""
+    is_parsed: bool = True
+
+
+def parse_timestamp(value: str, fmt: str) -> datetime | None:
+    value = value.strip()
+    if not value:
+        return None
+    if fmt and fmt.lower() not in {"iso", "iso8601"}:
+        try:
+            parsed = datetime.strptime(value, fmt)
+        except ValueError:
+            return parse_timestamp_fallback(value)
+        if parsed.year == 1900:
+            now = datetime.now(timezone.utc)
+            parsed = parsed.replace(year=now.year)
+            if parsed.replace(tzinfo=timezone.utc) > now + ONE_DAY:
+                parsed = parsed.replace(year=now.year - 1)
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    return parse_timestamp_fallback(value)
+
+
+_FALLBACK_FORMATS = (
+    "%Y-%m-%d %H:%M:%S,%f",
+    "%Y-%m-%d %H:%M:%S.%f",
+    "%Y-%m-%dT%H:%M:%S.%f%z",
+    "%Y-%m-%dT%H:%M:%S%z",
+    "%Y-%m-%dT%H:%M:%S",
+    "%Y-%m-%d %H:%M:%S",
+    "%Y/%m/%d %H:%M:%S",
+    "%d/%b/%Y:%H:%M:%S %z",
+    "%b %d %H:%M:%S",
+)
+
+
+def parse_timestamp_fallback(value: str) -> datetime | None:
+    normalized = value.replace(",", ".")
+    if normalized.endswith("Z"):
+        normalized = f"{normalized[:-1]}+00:00"
+    try:
+        parsed = datetime.fromisoformat(normalized)
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    except ValueError:
+        pass
+    for fmt in _FALLBACK_FORMATS:
+        try:
+            parsed = datetime.strptime(value, fmt)
+        except ValueError:
+            continue
+        if parsed.year == 1900:
+            now = datetime.now(timezone.utc)
+            parsed = parsed.replace(year=now.year)
+            if parsed.replace(tzinfo=timezone.utc) > now + ONE_DAY:
+                parsed = parsed.replace(year=now.year - 1)
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    return None
+
+
+def normalize_level(raw: str | None, level_mapping: dict[str, str]) -> str:
+    if raw:
+        key = raw.strip().upper()
+        if key in level_mapping:
+            return LEVEL_ALIASES.get(level_mapping[key].upper(), level_mapping[key].upper())
+        return LEVEL_ALIASES.get(key, DEFAULT_LEVEL)
+    return DEFAULT_LEVEL
+
+
+def level_from_status(status: str, level_mapping: dict[str, str]) -> str:
+    digits = status.strip()
+    if not digits.isdigit():
+        return DEFAULT_LEVEL
+    prefix = digits[0]
+    if prefix in level_mapping:
+        return LEVEL_ALIASES.get(level_mapping[prefix].upper(), DEFAULT_LEVEL)
+    if digits.startswith("5"):
+        return LogLevel.ERROR.value
+    if digits.startswith("4"):
+        return LogLevel.WARN.value
+    return LogLevel.INFO.value
+
+
+class LogParser:
+    def __init__(self, spec: RuleSpec) -> None:
+        self.spec = spec
+        self._regex = re.compile(spec.pattern)
+        self._continuation = (
+            re.compile(spec.continuation_pattern) if spec.continuation_pattern else None
+        )
+
+    def parse(self, text: str) -> list[ParsedEntry]:
+        entries: list[ParsedEntry] = []
+        if self.spec.kind == RuleKind.MULTILINE.value:
+            self._parse_multiline(text, entries)
+        else:
+            self._parse_single(text, entries)
+        return entries
+
+    def _parse_single(self, text: str, entries: list[ParsedEntry]) -> None:
+        for line in text.splitlines():
+            if not line.strip():
+                continue
+            entries.append(self._build_entry(line))
+
+    def _parse_multiline(self, text: str, entries: list[ParsedEntry]) -> None:
+        current: ParsedEntry | None = None
+        for line in text.splitlines():
+            if not line.strip():
+                continue
+            match = self._regex.match(line)
+            if match is not None:
+                current = self._build_entry(line, match)
+                entries.append(current)
+                continue
+            if current is not None and (
+                self._continuation is None or self._continuation.match(line)
+            ):
+                current.message = f"{current.message}\n{line}" if current.message else line
+                current.raw_text = f"{current.raw_text}\n{line}"
+                continue
+            current = None
+            entries.append(ParsedEntry(level=DEFAULT_LEVEL, message=line, raw_text=line, is_parsed=False))
+
+    def _build_entry(self, line: str, match: re.Match[str] | None = None) -> ParsedEntry:
+        if match is None:
+            match = self._regex.match(line)
+        if match is None:
+            return ParsedEntry(level=DEFAULT_LEVEL, message=line, raw_text=line, is_parsed=False)
+        groups = match.groupdict()
+        message = (groups.get("message") or groups.get("request") or line).strip()
+        status = groups.get("status")
+        level_field = groups.get("level")
+        if level_field:
+            level = normalize_level(level_field, self.spec.level_mapping)
+        elif status:
+            level = level_from_status(status, self.spec.level_mapping)
+        else:
+            level = DEFAULT_LEVEL
+        ts = parse_timestamp(groups.get("timestamp") or "", self.spec.timestamp_format)
+        return ParsedEntry(
+            ts=ts,
+            level=level,
+            source=(groups.get("source") or "").strip(),
+            message=message,
+            raw_text=line,
+            is_parsed=True,
+        )
