@@ -15,7 +15,7 @@ from app.services.parser import LogParser, RuleSpec
 from app.services.ssh_collector import build_tail_command, decode_output
 
 SAMPLES = {
-    "syslog": ("Dec  7 10:00:01 web01 sshd[123]: Failed password for root", "INFO", "sshd"),
+    "syslog": ("Dec  7 10:00:01 web01 sshd[123]: Failed password for root", "ERROR", "sshd"),
     "nginx_access": ('127.0.0.1 - - [07/Dec/2026:10:00:01 +0800] "GET /health HTTP/1.1" 503 12', "ERROR", ""),
     "nginx_error": ("2026/12/07 10:00:01 [error] 12#0: upstream timed out", "ERROR", ""),
     "generic_iso8601": ("2026-12-07T10:00:01.123Z [ERROR] app.Svc - disk full", "ERROR", "app.Svc"),
@@ -58,6 +58,38 @@ def test_builtin_rules_parse_expected_fields():
         assert entries[0].level == expected_level
         assert entries[0].source == expected_source
         assert entries[0].ts is not None
+
+
+def test_syslog_level_inferred_from_message_keywords():
+    parser = build(next(r for r in BUILTIN_RULES if r["code"] == "syslog"))
+    cases = [
+        ("Dec  7 10:00:01 web01 kernel: Kernel panic - not syncing", LogLevel.FATAL.value),
+        ("Dec  7 10:00:01 web01 sshd[123]: Failed password for root", LogLevel.ERROR.value),
+        ("Dec  7 10:00:01 web01 app[1]: connection refused by upstream", LogLevel.ERROR.value),
+        ("Dec  7 10:00:01 web01 app[1]: warning: disk usage above 90%", LogLevel.WARN.value),
+        ("Dec  7 10:00:01 web01 app[1]: deprecated API called by client", LogLevel.WARN.value),
+        ("Dec  7 10:00:01 web01 systemd[1]: Started Daily apt download.", LogLevel.INFO.value),
+        ("Dec  7 10:00:01 web01 app[1]: debug: cache miss for key user:42", LogLevel.DEBUG.value),
+    ]
+    for line, expected in cases:
+        entries = parser.parse(line)
+        assert len(entries) == 1
+        assert entries[0].level == expected, line
+
+
+def test_explicit_level_token_beats_message_keywords():
+    parser = build(next(r for r in BUILTIN_RULES if r["code"] == "generic_iso8601"))
+    entries = parser.parse("2026-12-07T10:00:01.123Z [INFO] app.Svc - error count is 0")
+    assert len(entries) == 1
+    assert entries[0].level == LogLevel.INFO.value
+
+
+def test_unmatched_line_level_inferred_from_keywords():
+    parser = build(next(r for r in BUILTIN_RULES if r["code"] == "generic_iso8601"))
+    entries = parser.parse("something failed badly on node 3")
+    assert len(entries) == 1
+    assert entries[0].is_parsed is False
+    assert entries[0].level == LogLevel.ERROR.value
 
 
 def test_singleline_unmatched_line_is_unparsed():

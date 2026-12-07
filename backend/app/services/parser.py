@@ -108,6 +108,35 @@ def parse_timestamp_fallback(value: str) -> datetime | None:
     return None
 
 
+def infer_level_from_message(message: str) -> str:
+    """No explicit level token (e.g. syslog): infer severity from message keywords.
+
+    Syslog lines carry no level field, so without this every line defaulted to
+    INFO and clustering (which only looks at WARN/ERROR/FATAL) always found
+    nothing. Explicit level/status tokens still take precedence; this only
+    runs when neither is present. Checked most severe first.
+    """
+    text = message or ""
+    for level, pattern in _LEVEL_KEYWORDS:
+        if pattern.search(text):
+            return level
+    return DEFAULT_LEVEL
+
+
+_LEVEL_KEYWORDS: list[tuple[str, re.Pattern[str]]] = [
+    (LogLevel.FATAL.value, re.compile(r"\b(?:fatal|panic|emerg(?:ency)?|critical|crit)\b", re.IGNORECASE)),
+    (
+        LogLevel.ERROR.value,
+        re.compile(
+            r"\b(?:error|err|failed|failure|exception|refused|denied|timeout|unable to|cannot|could not|segfault|out of memory|oom-?killer)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (LogLevel.WARN.value, re.compile(r"\b(?:warn(?:ing)?|deprecated|retry(?:ing)?|retries)\b", re.IGNORECASE)),
+    (LogLevel.DEBUG.value, re.compile(r"\b(?:debug|trace)\b", re.IGNORECASE)),
+]
+
+
 def normalize_level(raw: str | None, level_mapping: dict[str, str]) -> str:
     if raw:
         key = raw.strip().upper()
@@ -176,7 +205,7 @@ class LogParser:
         if match is None:
             match = self._regex.match(line)
         if match is None:
-            return ParsedEntry(level=DEFAULT_LEVEL, message=line, raw_text=line, is_parsed=False)
+            return ParsedEntry(level=infer_level_from_message(line), message=line, raw_text=line, is_parsed=False)
         groups = match.groupdict()
         message = (groups.get("message") or groups.get("request") or line).strip()
         status = groups.get("status")
@@ -186,7 +215,7 @@ class LogParser:
         elif status:
             level = level_from_status(status, self.spec.level_mapping)
         else:
-            level = DEFAULT_LEVEL
+            level = infer_level_from_message(message)
         ts = parse_timestamp(groups.get("timestamp") or "", self.spec.timestamp_format)
         return ParsedEntry(
             ts=ts,

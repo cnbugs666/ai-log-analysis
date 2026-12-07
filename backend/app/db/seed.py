@@ -15,6 +15,8 @@ BUILTIN_RULES: list[dict[str, str]] = [
         r"(?:(?P<hostname>\S+)\s+)?(?P<source>[\w\-\./]+)(?:\[(?P<pid>\d+)\])?:\s+"
         r"(?P<message>.*)$",
         "timestamp_format": "%b %d %H:%M:%S",
+        # Syslog carries no level token: parser infers severity from message
+        # keywords (error/failed -> ERROR, warning -> WARN, ...), else INFO.
         "level_mapping": "{}",
         "continuation_pattern": "",
     },
