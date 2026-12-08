@@ -11,7 +11,7 @@ import pytest
 from app.db.seed import BUILTIN_RULES
 from app.models.enums import HostResultStatus, LogLevel
 from app.services.cluster import ClusterInput, LogCluster, detect_burst, mask
-from app.services.parser import LogParser, RuleSpec
+from app.services.parser import LogParser, RuleSpec, infer_level_from_message, parse_timestamp
 from app.services.ssh_collector import build_tail_command, decode_output
 
 SAMPLES = {
@@ -19,6 +19,11 @@ SAMPLES = {
     "nginx_access": ('127.0.0.1 - - [07/Dec/2026:10:00:01 +0800] "GET /health HTTP/1.1" 503 12', "ERROR", ""),
     "nginx_error": ("2026/12/07 10:00:01 [error] 12#0: upstream timed out", "ERROR", ""),
     "generic_iso8601": ("2026-12-07T10:00:01.123Z [ERROR] app.Svc - disk full", "ERROR", "app.Svc"),
+    "squid_access": (
+        "1796685324.766 0 172.16.236.16 TCP_DENIED/403 3878 CONNECT 38.244.21.29:8070 - HIER_NONE/- text/html",
+        "WARN",
+        "172.16.236.16",
+    ),
 }
 
 MULTILINE_SAMPLE = (
@@ -120,6 +125,54 @@ def test_explicit_level_token_beats_message_keywords():
     entries = parser.parse("2026-12-07T10:00:01.123Z [INFO] app.Svc - error count is 0")
     assert len(entries) == 1
     assert entries[0].level == LogLevel.INFO.value
+
+
+def test_squid_access_parses_epoch_timestamp_and_client():
+    parser = build(next(r for r in BUILTIN_RULES if r["code"] == "squid_access"))
+    entries = parser.parse(
+        "1796685324.766 0 172.16.236.16 TCP_DENIED/403 3878 CONNECT 38.244.21.29:8070 - HIER_NONE/- text/html"
+    )
+    assert len(entries) == 1
+    assert entries[0].is_parsed is True
+    assert entries[0].ts == datetime(2026, 12, 7, 23, 15, 24, 766000, tzinfo=timezone.utc)
+    assert entries[0].source == "172.16.236.16"
+    assert entries[0].level == LogLevel.WARN.value
+    assert entries[0].message.startswith("1796685324.766")
+
+
+def test_squid_access_level_by_status():
+    parser = build(next(r for r in BUILTIN_RULES if r["code"] == "squid_access"))
+    ok = parser.parse(
+        "1796685326.947 90787 172.16.12.232 TCP_TUNNEL/200 6082 CONNECT daily-cloudcode-pa.googleapis.com:443 - HIER_DIRECT/172.217.117.4 -"
+    )
+    assert len(ok) == 1
+    assert ok[0].is_parsed is True
+    assert ok[0].level == LogLevel.INFO.value
+    assert ok[0].source == "172.16.12.232"
+    err = parser.parse(
+        "1796685327.100 12 172.16.236.16 TCP_MISS/500 1234 GET http://example.com/ - HIER_NONE/- text/html"
+    )
+    assert err[0].level == LogLevel.ERROR.value
+
+
+def test_epoch_timestamp_parsing():
+    assert parse_timestamp("1796685324.766", "epoch") == datetime(
+        2026, 12, 7, 23, 15, 24, 766000, tzinfo=timezone.utc
+    )
+    assert parse_timestamp("1796685324", "epoch") == datetime(2026, 12, 7, 23, 15, 24, tzinfo=timezone.utc)
+    # 无显式格式时，纯数字时间戳也按 epoch 走 fallback
+    assert parse_timestamp("1796685324.766", "") is not None
+    assert parse_timestamp("not-a-timestamp", "epoch") is None
+    assert parse_timestamp("123", "epoch") is None  # 超出 2000-2100 的合理范围
+
+
+def test_keyword_inference_matches_underscore_joined_tokens():
+    # 下划线/连字符拼接的词（如 TCP_DENIED）之前因 \b 匹配不上而误判 INFO
+    assert infer_level_from_message("TCP_DENIED/403 3878 CONNECT 38.244.21.29:8070") == LogLevel.ERROR.value
+    assert infer_level_from_message("ERR_CONNECTION_REFUSED by upstream") == LogLevel.ERROR.value
+    # 复数/派生词不误判
+    assert infer_level_from_message("3 errors occurred") == LogLevel.INFO.value
+    assert infer_level_from_message("erroneous input ignored") == LogLevel.INFO.value
 
 
 def test_unmatched_line_level_inferred_from_keywords():

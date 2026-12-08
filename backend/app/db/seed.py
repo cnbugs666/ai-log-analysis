@@ -57,6 +57,19 @@ BUILTIN_RULES: list[dict[str, str]] = [
         "continuation_pattern": r"^(?:Caused by:|Suppressed:|\s+(?:at|\.\.\.|\d+\s+more)|\s{2,}\S)",
     },
     {
+        "code": "squid_access",
+        "name": "Squid 访问日志",
+        "kind": RuleKind.SINGLE.value,
+        # Squid 原生 access.log：epoch 时间戳 耗时 客户端IP 动作/状态码 大小 方法 URL ident 层级 MIME
+        # 例：1796685324.766 0 172.16.236.16 TCP_DENIED/403 3878 CONNECT 38.244.21.29:8070 - HIER_NONE/- text/html
+        # 来源取客户端 IP；级别按 HTTP 状态码（4xx→WARN，5xx→ERROR）。
+        "pattern": r"^(?P<timestamp>\d+(?:\.\d+)?)\s+\S+\s+(?P<source>\S+)\s+\S+/(?P<status>\d{3})"
+        r"\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+.*$",
+        "timestamp_format": "epoch",
+        "level_mapping": '{"5": "ERROR", "4": "WARN"}',
+        "continuation_pattern": "",
+    },
+    {
         "code": "generic_iso8601",
         "name": "通用 ISO8601 日志",
         "kind": RuleKind.SINGLE.value,

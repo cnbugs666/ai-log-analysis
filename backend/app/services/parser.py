@@ -58,6 +58,8 @@ def parse_timestamp(value: str, fmt: str) -> datetime | None:
     value = value.strip()
     if not value:
         return None
+    if fmt and fmt.lower() in {"epoch", "unix", "unix_timestamp"}:
+        return parse_epoch_timestamp(value)
     if fmt and fmt.lower() not in {"iso", "iso8601"}:
         try:
             parsed = datetime.strptime(value, fmt)
@@ -85,6 +87,24 @@ _FALLBACK_FORMATS = (
 )
 
 
+_EPOCH_MIN = 946684800  # 2000-01-01T00:00:00Z
+_EPOCH_MAX = 4102444800  # 2100-01-01T00:00:00Z
+
+
+def parse_epoch_timestamp(value: str) -> datetime | None:
+    """Unix 秒时间戳（含小数毫秒，如 Squid 的 1796685324.766）。"""
+    try:
+        seconds = float(value.strip())
+    except ValueError:
+        return None
+    if not (_EPOCH_MIN <= seconds < _EPOCH_MAX):
+        return None
+    try:
+        return datetime.fromtimestamp(seconds, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
 def parse_timestamp_fallback(value: str) -> datetime | None:
     normalized = value.replace(",", ".")
     if normalized.endswith("Z"):
@@ -94,6 +114,11 @@ def parse_timestamp_fallback(value: str) -> datetime | None:
         return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
     except ValueError:
         pass
+    # 纯数字（可选小数）且在合理范围内的当作 Unix 时间戳，如 Squid。
+    if re.fullmatch(r"\d+(?:\.\d+)?", value.strip() or ""):
+        epoch = parse_epoch_timestamp(value)
+        if epoch is not None:
+            return epoch
     for fmt in _FALLBACK_FORMATS:
         try:
             parsed = datetime.strptime(value, fmt)
@@ -123,17 +148,20 @@ def infer_level_from_message(message: str) -> str:
     return DEFAULT_LEVEL
 
 
+# 关键词两侧用“非字母”做边界而非 \b：日志里常见下划线/连字符拼接的词
+#（如 TCP_DENIED、ERR_CONNECTION_REFUSED），\b 会把下划线当成词内字符，
+#导致 denied/refused 匹配不上，整行被误判成 INFO。
 _LEVEL_KEYWORDS: list[tuple[str, re.Pattern[str]]] = [
-    (LogLevel.FATAL.value, re.compile(r"\b(?:fatal|panic|emerg(?:ency)?|critical|crit)\b", re.IGNORECASE)),
+    (LogLevel.FATAL.value, re.compile(r"(?<![A-Za-z])(?:fatal|panic|emerg(?:ency)?|critical|crit)(?![A-Za-z])", re.IGNORECASE)),
     (
         LogLevel.ERROR.value,
         re.compile(
-            r"\b(?:error|err|failed|failure|exception|refused|denied|timeout|unable to|cannot|could not|segfault|out of memory|oom-?killer)\b",
+            r"(?<![A-Za-z])(?:error|err|failed|failure|exception|refused|denied|timeout|unable to|cannot|could not|segfault|out of memory|oom-?killer)(?![A-Za-z])",
             re.IGNORECASE,
         ),
     ),
-    (LogLevel.WARN.value, re.compile(r"\b(?:warn(?:ing)?|deprecated|retry(?:ing)?|retries)\b", re.IGNORECASE)),
-    (LogLevel.DEBUG.value, re.compile(r"\b(?:debug|trace)\b", re.IGNORECASE)),
+    (LogLevel.WARN.value, re.compile(r"(?<![A-Za-z])(?:warn(?:ing)?|deprecated|retry(?:ing)?|retries)(?![A-Za-z])", re.IGNORECASE)),
+    (LogLevel.DEBUG.value, re.compile(r"(?<![A-Za-z])(?:debug|trace)(?![A-Za-z])", re.IGNORECASE)),
 ]
 
 
