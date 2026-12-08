@@ -20,6 +20,7 @@ import type { ColumnsType } from 'antd/es/table';
 import {
   queryKeys,
   useHostGroups,
+  useHosts,
   useLogSources,
   useReportMutations,
   useReports,
@@ -50,6 +51,11 @@ function ReportsList() {
   const [submitting, setSubmitting] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [form] = Form.useForm<CollectionTaskCreate>();
+  // 单主机采集：先选日志源定主机组，再挑组里的主机；不挑则采该组全部主机。
+  // 后端本就支持 host_ids 过滤（空数组 = 全组），之前只是弹窗里没给入口。
+  const selectedSourceId = Form.useWatch('source_id', form);
+  const selectedSource = sources.find((source) => source.id === selectedSourceId);
+  const { data: hosts = [] } = useHosts(selectedSource?.group_id);
 
   async function handleCreateTask() {
     try {
@@ -129,6 +135,16 @@ function ReportsList() {
             <Select
               placeholder="选择日志源"
               options={sources.map((source) => ({ value: source.id, label: source.name }))}
+              onChange={() => form.setFieldsValue({ host_ids: [] })}
+            />
+          </Form.Item>
+          <Form.Item name="host_ids" label="采集主机" extra="不选则采集该组全部主机；只选一台就是单主机采集">
+            <Select
+              mode="multiple"
+              allowClear
+              disabled={!selectedSource}
+              placeholder={selectedSource ? '不选则采集该组全部主机' : '请先选择日志源'}
+              options={hosts.map((host) => ({ value: host.id, label: `${host.name} (${host.address})` }))}
             />
           </Form.Item>
           <Form.Item name="scope_lines" label="采集行数（优先）">
