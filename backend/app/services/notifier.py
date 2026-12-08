@@ -58,8 +58,22 @@ def sign_dingtalk(secret: str) -> tuple[str, str]:
     return timestamp, sign
 
 
+def channel_url(config: dict) -> str:
+    """取渠道的 Webhook 地址。
+
+    后端认 url，但前端表单占位示例长期写的是 webhook，不少已建渠道
+    存的也是 {"webhook": "..."}，导致测试时报“通知渠道缺少 url 配置”。
+    兼容三者，url 优先。
+    """
+    for key in ("url", "webhook_url", "webhook"):
+        value = (config.get(key) or "").strip()
+        if value:
+            return value
+    return ""
+
+
 def build_request(channel: NotificationChannel, config: dict, content: str) -> tuple[str, dict, dict]:
-    url = config.get("url", "")
+    url = channel_url(config)
     secret = config.get("secret", "")
     kind = channel.kind
     if kind == ChannelKind.DINGTALK.value:

@@ -15,6 +15,12 @@ const KIND_OPTIONS = [
   { value: 'webhook', label: '通用 Webhook' },
 ];
 
+const CONFIG_PLACEHOLDERS: Record<string, string> = {
+  feishu: '{"url": "https://open.feishu.cn/open-apis/bot/v2/hook/xxxx"}',
+  dingtalk: '{"url": "https://oapi.dingtalk.com/robot/send?access_token=xxxx", "secret": "SECxxx"}',
+  webhook: '{"url": "https://example.com/hook"}',
+};
+
 function parseConfig(raw: string): Record<string, string> {
   const parsed = JSON.parse(raw);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -33,6 +39,10 @@ export default function Channels() {
   const [editing, setEditing] = useState<NotificationChannel | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [form] = Form.useForm<ChannelFormValues>();
+  // 配置示例按类型给：之前占位写的是 {"webhook": ...}，后端却只认 url，
+  // 已建渠道按示例填了 webhook 导致测试报“缺少 url 配置”。后端现已兼容
+  // 三个别名，但新渠道仍应按 url 填。
+  const selectedKind = Form.useWatch('kind', form);
 
   const groupName = new Map(groups.map((group) => [group.id, group.name]));
 
@@ -181,10 +191,14 @@ export default function Channels() {
           <Form.Item name="name" label="名称" rules={[{ required: true, message: '请输入名称' }]}>
             <Input placeholder="渠道名称" />
           </Form.Item>
-          <Form.Item name="config_text" label="配置（JSON）">
+          <Form.Item
+            name="config_text"
+            label="配置（JSON）"
+            extra="Webhook 地址放在 url 字段；编辑时留空则保留原有配置"
+          >
             <Input.TextArea
               rows={4}
-              placeholder='{"webhook": "https://oapi.dingtalk.com/robot/send?access_token=..."}'
+              placeholder={CONFIG_PLACEHOLDERS[selectedKind] ?? '{"url": "https://..."}'}
             />
           </Form.Item>
           <Form.Item name="enabled" label="启用" valuePropName="checked">

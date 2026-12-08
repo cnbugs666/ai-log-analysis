@@ -10,7 +10,9 @@ import pytest
 
 from app.db.seed import BUILTIN_RULES
 from app.models.enums import HostResultStatus, LogLevel
+from app.models.ops import NotificationChannel
 from app.services.cluster import ClusterInput, LogCluster, detect_burst, mask
+from app.services.notifier import build_request, send_once
 from app.services.parser import LogParser, RuleSpec, infer_level_from_message, parse_timestamp
 from app.services.ssh_collector import build_tail_command, decode_output
 
@@ -173,6 +175,42 @@ def test_keyword_inference_matches_underscore_joined_tokens():
     # 复数/派生词不误判
     assert infer_level_from_message("3 errors occurred") == LogLevel.INFO.value
     assert infer_level_from_message("erroneous input ignored") == LogLevel.INFO.value
+
+
+def _channel(kind: str) -> NotificationChannel:
+    return NotificationChannel(group_id=1, kind=kind, name="test")
+
+
+def test_build_request_accepts_url_aliases():
+    # 前端占位示例长期写 {"webhook": ...}，已建渠道存的就是 webhook，
+    # 后端之前只认 url，导致测试报“通知渠道缺少 url 配置”。
+    for config in (
+        {"url": "https://example.com/hook"},
+        {"webhook_url": "https://example.com/hook"},
+        {"webhook": "https://example.com/hook"},
+    ):
+        url, _, body = build_request(_channel("feishu"), config, "hi")
+        assert url == "https://example.com/hook"
+        assert body["msg_type"] == "text"
+    # url 优先于别名
+    url, _, _ = build_request(
+        _channel("feishu"), {"url": "https://a.example", "webhook": "https://b.example"}, "hi"
+    )
+    assert url == "https://a.example"
+    # 钉钉加签仍走 secret
+    url, _, body = build_request(
+        _channel("dingtalk"),
+        {"url": "https://oapi.dingtalk.com/robot/send?access_token=x", "secret": "SEC1"},
+        "hi",
+    )
+    assert "timestamp=" in url and "sign=" in url
+    assert body["msgtype"] == "text"
+
+
+@pytest.mark.asyncio
+async def test_send_once_without_url_raises():
+    with pytest.raises(ValueError, match="缺少 url 配置"):
+        await send_once(_channel("feishu"), {}, "hi")
 
 
 def test_unmatched_line_level_inferred_from_keywords():
