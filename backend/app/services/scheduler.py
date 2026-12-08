@@ -56,7 +56,9 @@ class InspectionScheduler:
 
     def next_fire_time(self, schedule_id: int) -> datetime | None:
         job = self._scheduler.get_job(f"schedule-{schedule_id}")
-        return job.next_fire_time if job else None
+        # APScheduler 3.x 的 Job 没有 next_fire_time 属性，下次触发时间叫 next_run_time。
+        # 之前写错导致新建/修改定时任务时 AttributeError → 500。
+        return job.next_run_time if job else None
 
     async def _fire(self, schedule_id: int) -> None:
         fire_time = datetime.now(timezone.utc).replace(second=0, microsecond=0)
