@@ -17,7 +17,7 @@ class LlmSettingsRead(ORMModel):
 class LlmSettingsUpdate(BaseModel):
     base_url: str
     model: str
-    timeout_seconds: int = Field(default=30, ge=5, le=300)
+    timeout_seconds: int = Field(default=120, ge=5, le=300)
     api_key: str | None = None
 
     @field_validator("base_url")

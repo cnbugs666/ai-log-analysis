@@ -22,7 +22,7 @@ class LlmConfig:
     api_key: str = ""
     base_url: str = ""
     model: str = ""
-    timeout_seconds: int = 30
+    timeout_seconds: int = 120
 
 
 async def _stored_values(session: AsyncSession) -> dict[str, str]:
